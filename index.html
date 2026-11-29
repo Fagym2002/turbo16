@@ -45,6 +45,8 @@ kbd{display:inline-block;min-width:1.9em;text-align:center;font:600 13px/1 syste
 .lcode:empty{display:none}
 .ljoin{display:flex;gap:8px;justify-content:center}
 .ljoin input{width:7.5em;min-height:44px;font:600 20px system-ui,sans-serif;text-align:center;letter-spacing:4px;border-radius:8px;border:2px solid #3a44a8;background:#0a0d2a;color:#fff}
+.lname{display:flex;gap:8px;align-items:center;font-weight:600;color:#c8cdf0}
+.lname input{width:9.5em;min-height:40px;font:600 17px system-ui,sans-serif;text-align:center;text-transform:uppercase;border-radius:8px;border:2px solid #3a44a8;background:#0a0d2a;color:#ffd23a;-webkit-user-select:text;user-select:text}
 .lstatus{margin:0;min-height:1.4em;font-size:14px;color:#9fd0ff}
 /* ---- modo toque (celular) ---- */
 .touch{display:none}
@@ -91,6 +93,7 @@ body.tm .touch{display:block;position:absolute;inset:0;pointer-events:none;--b:c
       <div class="lbox">
         <h2>Online · 2 celulares</h2>
         <p class="lhelp">Um celular cria a sala e o outro entra com o código. Os dois precisam estar com internet (o Wi-Fi de casa serve).</p>
+        <label class="lname">Seu nome <input id="lname" maxlength="10" placeholder="JOGADOR" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
         <button class="btn" id="lcreate" type="button">Criar sala</button>
         <div class="lcode" id="lcode" aria-live="polite"></div>
         <div class="ljoin"><input id="lin" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="Código" autocomplete="off" aria-label="Código da sala"><button class="btn" id="ljoin" type="button">Entrar</button></div>
@@ -723,11 +726,18 @@ addEventListener('fullscreenchange',()=>setTimeout(fit,200));
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&G.state==='race'&&G.race.t>=0&&!G.race.online)G.race.paused=true});
 
 /* ---------- online (2 celulares, conexão direta via PeerJS) ---------- */
-const NET={peer:null,conn:null,role:null,code:'',remoteCar:null,last:0,open:false};
+const NET={peer:null,conn:null,role:null,code:'',remoteCar:null,remoteName:'',last:0,open:false};
+const lname=document.getElementById('lname');
+try{lname.value=localStorage.getItem('turbo16-nome')||''}catch(e){}
+const cleanName=v=>String(v||'').toUpperCase().replace(/[^A-Z0-9 ÁÀÂÃÉÊÍÓÔÕÚÜÇ]/g,'').trim().slice(0,10);
+function myName(){return cleanName(lname.value)||'JOGADOR'}
+function rivalName(){const n=NET.remoteName||'RIVAL';return n===myName()?n+' 2':n}
+lname.addEventListener('keydown',e=>e.stopPropagation());
+lname.addEventListener('change',()=>{lname.value=cleanName(lname.value);try{localStorage.setItem('turbo16-nome',lname.value)}catch(e){}});
 const lobbyEl=document.getElementById('lobby'),lcode=document.getElementById('lcode'),lin=document.getElementById('lin'),lstatus=document.getElementById('lstatus');
 const lstat=t=>{lstatus.textContent=t};
 function netSend(m){try{if(NET.conn&&NET.open)NET.conn.send(m)}catch(e){}}
-function netReset(){try{NET.conn&&NET.conn.close()}catch(e){}try{NET.peer&&NET.peer.destroy()}catch(e){}Object.assign(NET,{peer:null,conn:null,role:null,code:'',remoteCar:null,open:false});lcode.textContent=''}
+function netReset(){try{NET.conn&&NET.conn.close()}catch(e){}try{NET.peer&&NET.peer.destroy()}catch(e){}Object.assign(NET,{peer:null,conn:null,role:null,code:'',remoteCar:null,remoteName:'',open:false});lcode.textContent=''}
 function netBind(c){NET.conn=c;c.on('open',()=>{NET.open=true;netConnected()});c.on('data',netData);c.on('close',netLost);c.on('error',netLost)}
 function netCreate(){if(!window.Peer){lstat('Não consegui carregar a conexão. Verifique a internet e abra o jogo pelo site.');return}
  netReset();NET.role='host';NET.code=String(1000+Math.random()*9000|0);lstat('Criando sala...');
@@ -741,11 +751,13 @@ function netJoin(code){code=String(code||'').replace(/\D/g,'');if(code.length!==
  try{NET.peer=new Peer(undefined,{debug:0})}catch(e){lstat('O modo online não funciona aqui. Abra o jogo pelo site.');return}
  NET.peer.on('open',()=>netBind(NET.peer.connect('turbo16-sala-'+code,{reliable:true,serialization:'json'})));
  NET.peer.on('error',e=>lstat(e&&e.type==='peer-unavailable'?'Sala não encontrada. Confira o código.':'Erro de conexão ('+(e&&e.type||'?')+'). Tente de novo.'))}
-function netConnected(){NET.rx=performance.now();G.online={role:NET.role};G.mode=1;G.picks=[];G.sel=0;G.state='select';sfx.ok();toast('CONECTADO!')}
+function netConnected(){NET.rx=performance.now();lname.value=cleanName(lname.value);try{localStorage.setItem('turbo16-nome',lname.value)}catch(e){}netSend({t:'name',n:myName()});G.online={role:NET.role};G.mode=1;G.picks=[];G.sel=0;G.state='select';sfx.ok();toast('CONECTADO!')}
 function netLost(){if(!G.online)return;G.online=null;netReset();toTitle();toast('CONEXÃO PERDIDA')}
 function netLeave(){netSend({t:'bye'});G.online=null;netReset();toTitle()}
-function netData(m){if(!m||!G.online)return;NET.rx=performance.now();
- if(m.t==='car'){NET.remoteCar=m.i;toast('O OUTRO JOGADOR ESCOLHEU '+CARS[m.i].name)}
+function netData(m){if(!m)return;NET.rx=performance.now();
+ if(m.t==='name'){NET.remoteName=cleanName(m.n);toast(rivalName()+' ENTROU NA SALA');return}
+ if(!G.online)return;
+ if(m.t==='car'){NET.remoteCar=m.i;toast(rivalName()+' ESCOLHEU '+CARS[m.i].name)}
  else if(m.t==='start'&&NET.role==='guest'){G.trackSel=m.ti;G.laps=m.laps;startRace(m.picks)}
  else if(m.t==='lobby'&&NET.role==='guest'){stopEngines();G.state='wait';setDemo(G.trackSel)}
  else if(m.t==='bye')netLost();
@@ -780,7 +792,7 @@ function newRace(ti,picks,laps,demo,online){
  for(let g=0;g<total;g++){
   const x=g%2?.45:-.45,dist=-(Math.floor(g/2)*SEG*2.2+SEG*1.5);let r;
   if(g<nAI){const ci=g%AICOL.length;r={name:AINAMES[g],spr:AISPR[ci],col:AICOL[ci].color,human:false,top:1.015-g*.0045+Math.random()*.01,block:g<12&&Math.random()<.7,boosts:2,boostT:0}}
-  else{const hi=g-nAI,car=CARS[picks[hi]],rem=online&&hi!==online.local;r={name:online?(rem?'RIVAL':'VOCÊ'):picks.length>1?'JOGADOR '+(hi+1):'VOCÊ',car,spr:CARSPR[picks[hi]],col:car.color,human:true,hi,remote:!!rem,
+  else{const hi=g-nAI,car=CARS[picks[hi]],rem=online&&hi!==online.local;r={name:online?(rem?rivalName():myName()):picks.length>1?'JOGADOR '+(hi+1):'VOCÊ',car,spr:CARSPR[picks[hi]],col:car.color,human:true,hi,remote:!!rem,
    ctrl:online?CTRL.solo:picks.length>1?(hi===0?CTRL.p1:CTRL.p2):CTRL.solo,nitro:car.nitro,nitroT:0,lap:1,lapStart:0,best:null,top:.82}}
   Object.assign(r,{vx:0,ph:Math.random()*6.28,yaw:0,roll:0,turn:0,drifting:false,fx:[],dist,x,tx:x,dodge:0,speed:0,steer:0,brake:false,bg:0,place:g+1,shake:0,crashT:0,msg:'',msgT:0,off:false,finished:false});
   R.racers.push(r);if(r.human)R.humans.push(r);
@@ -915,6 +927,12 @@ function drawHeli(g,x,y,w){const hi=SPR.heli[0],k=w/hi.width,real=!!IMG.heli;
  g.imageSmoothingEnabled=false;g.restore()}
 function tile(g,img,off,y,W){const w=img.width;for(let x=-mod(off,w)-w;x<W*1.35;x+=w)g.drawImage(img,Math.round(x),Math.round(y))}
 function lights(R){return R.demo?0:R.t<0?clamp(Math.floor((R.t+3.6)/.65)+1,0,5):0}
+function nameTag(g,name,x,y,fs,col,a){if(a<=0)return;fs=Math.round(fs);g.save();g.globalAlpha=a;g.font=fs+'px '+FONT;g.textAlign='center';g.textBaseline='middle';
+ const w=g.measureText(name).width+fs*1.2,h=fs*1.9,bx=Math.round(x-w/2),by=Math.round(y-h-fs*.6);
+ g.fillStyle='rgba(8,10,34,.82)';g.beginPath();if(g.roundRect)g.roundRect(bx,by,w,h,fs*.5);else g.rect(bx,by,w,h);g.fill();
+ g.strokeStyle=col;g.lineWidth=Math.max(1.5,fs*.16);g.stroke();
+ g.beginPath();g.moveTo(x-fs*.5,by+h);g.lineTo(x+fs*.5,by+h);g.lineTo(x,by+h+fs*.55);g.closePath();g.fillStyle=col;g.fill();
+ g.fillStyle='#000';g.fillText(name,x+1,by+h/2+1.5);g.fillStyle='#fff';g.fillText(name,x,by+h/2+.5);g.restore()}
 function renderView(R,cam,vp){
  const g=lc,T=R.T,th=THEMES[T.theme],S=T.segs,N=S.length,L=T.len,W=vp.w,H=vp.h,hz=vp.hz,Ly=T.L;
  g.save();g.beginPath();g.rect(vp.x,vp.y,W,H);g.clip();g.imageSmoothingEnabled=false;
@@ -945,7 +963,7 @@ function renderView(R,cam,vp){
   if(s.p1.cz<=DEPTH||s.p2.sy>=s.p1.sy||s.p2.sy>=maxy)continue;
   drawSeg(g,vp,th,s);s.vis=true;maxy=s.p1.sy;
  }
- const nl=lights(R);
+ const nl=lights(R),tags=[];
  for(let n=vp.dd-1;n>0;n--){
   const s=S[(base.i+n)%N];if(s.p1.cz<=DEPTH)continue;
   if(s.vis)drawRail(g,vp,s);
@@ -955,8 +973,10 @@ function renderView(R,cam,vp){
    {const cw3=CARW*r.spr.k[10]*sc*vp.xs,im=st[0];if(cw3>22){const dh3=cw3*im.height/im.width,yb=lerp(s.p1.sy,s.p2.sy,f),ex3=cxs-cw3/2+r.spr.e[10][0]*cw3,ey3=yb-dh3+r.spr.e[10][1]*dh3;
      {const sp=r.speed/BASEMAX;drawCar(g,vp,st[r.brake?1:0],CARW*r.spr.k[v*5+10],sc,cxs,lerp(s.p1.sy,s.p2.sy,f),s.clip,-r.vx*.09,sp>.05?Math.sin(G.time*(8+sp*9)+r.ph)*.007+Math.sin(G.time*(19+sp*7)+r.ph*2)*.002:0)}
      if(r.boostT>0&&ey3<s.clip){for(let q=0;q<4;q++){const ph=(G.time*3+q/4+r.ph)%1;g.fillStyle='rgba(205,207,212,'+(.55*(1-ph)).toFixed(3)+')';g.beginPath();g.arc(ex3+Math.sin(ph*6+q)*cw3*.04,ey3+cw3*.05+ph*cw3*.2,cw3*(.035+ph*.1),0,Math.PI*2);g.fill()}drawFlame(g,ex3,ey3,cw3*.04,r.ph,(r.spr.e[10][0]<.5?1:-1)*.45)}}
-     else{const sp=r.speed/BASEMAX;drawCar(g,vp,st[r.brake?1:0],CARW*r.spr.k[v*5+10],sc,cxs,lerp(s.p1.sy,s.p2.sy,f),s.clip,-r.vx*.09,0)}}}
+     else{const sp=r.speed/BASEMAX;drawCar(g,vp,st[r.brake?1:0],CARW*r.spr.k[v*5+10],sc,cxs,lerp(s.p1.sy,s.p2.sy,f),s.clip,-r.vx*.09,0)}
+   if(R.online&&r.human){const cw=CARW*r.spr.k[10]*sc*vp.xs,im=st[0],yb=lerp(s.p1.sy,s.p2.sy,f),top=yb-cw*im.height/im.width;if(top<s.clip)tags.push([r.name,cxs,top,clamp(cw*.11,13,22),clamp((cw-2)/8,0,1)])}}}
  }
+ for(const t of tags)nameTag(g,t[0],t[1],t[2],t[3],'#3ad7ff',t[4]);
  const fk=0,fr=cam.human?fullFrames(cam.spr)[fk+10]:cam.spr.F[clamp(Math.round(fk/5),-2,2)+2],img=fr[cam.brake?1:0],ex=cam.spr.e[fk+10],dw=Math.round(CARW*cam.spr.k[fk+10]*vp.xs/CAMH),dh=Math.round(dw*img.height/img.width*(img.smooth?1:vp.ys/vp.xs));
  const spc=cam.speed/BASEMAX,bounce=spc>.03?(Math.sin(G.time*(9+spc*9)+cam.ph)*dh*.007+Math.sin(G.time*(21+spc*6))*dh*.0025+(cam.off?(Math.random()-.5)*dh*.02:0)):0,px=Math.round(W/2-dw/2),py=H-dh-H*.06-bounce,ks=dw/160;
  if(cam.off&&cam.speed>600){g.fillStyle=th.dust;for(let i=0;i<8;i++){const s=2+Math.random()*4*ks;g.fillRect(px+Math.random()*dw,py+dh-4-Math.random()*14*ks,s,s)}}
@@ -968,6 +988,7 @@ function renderView(R,cam,vp){
  if(fx.length>120)fx.splice(0,fx.length-120);
  g.imageSmoothingEnabled=true;g.save();g.translate(px+dw/2,py+dh);g.rotate(-(cam.vx||0)*.06);g.drawImage(img,-dw/2,-dh,dw,dh);g.restore();drawFx();g.imageSmoothingEnabled=false;
  if(cam.nitroT>0||cam.boostT>0){const fx2=px+ex[0]*dw,fy2=py+ex[1]*dh,sd=ex[0]<.5?1:-1;drawFlame(g,fx2,fy2,dw*.05,cam.ph||0,sd*1.15);drawFlame(g,fx2,fy2,dw*.035,(cam.ph||0)+2,sd*.55)}
+ if(R.online&&cam.human)nameTag(g,cam.name,W/2,py+dh*.04,clamp(dw*.07,13,17),'#ffd23a',.92);
  g.restore();
 }
 function assignCars(R){R.used=[];for(const r of R.racers){const s=segOf(R.T,r.dist);s.cars.push(r);R.used.push(s)}}
@@ -1114,12 +1135,12 @@ function drawTrackSel(){
  text(K('ENTER: CORRER','OK: CORRER'),362,420,10,'#fff');
  text(K('↑↓ PISTA  ←→ VOLTAS  ESC VOLTA','▲▼ PISTA  ◀▶ VOLTAS'),362,442,8,'#9fd0ff');
 }
-function drawWait(){dim(.45);gold('ONLINE',320,150,28);text('CONECTADO!',320,210,12,'#7ae0ff','center');if(blink(.6))text('AGUARDANDO O OUTRO JOGADOR ESCOLHER A PISTA',320,260,10,'#fff','center');text(K('ESC: SAIR DO ONLINE','VOLTAR: SAIR DO ONLINE'),320,430,8,'#9fd0ff','center')}
+function drawWait(){dim(.45);gold('ONLINE',320,150,28);text('CONECTADO!',320,210,12,'#7ae0ff','center');if(blink(.6))text('AGUARDANDO '+rivalName()+' ESCOLHER A PISTA',320,260,10,'#fff','center');text(K('ESC: SAIR DO ONLINE','VOLTAR: SAIR DO ONLINE'),320,430,8,'#9fd0ff','center')}
 function drawResults(){
  dim(.62);
  gold('RESULTADO',320,14,28);
  const R=G.race,hs=R.humans;
- text(R.online?'VOCÊ: '+R.local.finalPlace+'º    RIVAL: '+(R.humans.find(h=>h.remote).finalPlace||'--')+'º':hs.length>1?hs.map(h=>'J'+(h.hi+1)+': '+h.finalPlace+'º').join('    '):'VOCÊ CHEGOU EM '+hs[0].finalPlace+'º',320,54,12,'#fff','center');
+ text(R.online?R.local.name+': '+R.local.finalPlace+'º    '+R.humans.find(h=>h.remote).name+': '+(R.humans.find(h=>h.remote).finalPlace||'--')+'º':hs.length>1?hs.map(h=>'J'+(h.hi+1)+': '+h.finalPlace+'º').join('    '):'VOCÊ CHEGOU EM '+hs[0].finalPlace+'º',320,54,12,'#fff','center');
  G.resOrder.forEach((r,i)=>{const y=84+i*17;if(r.human)rrect(130,y-3,380,16,3,'rgba(255,210,58,.28)');
   text((i+1)+'º',176,y,10,r.human?'#ffd23a':'#fff','right');ctx.fillStyle='#000';ctx.fillRect(185,y-1,14,12);ctx.fillStyle=r.col;ctx.fillRect(186,y,12,10);
   text(r.name,208,y,10,r.human?'#ffd23a':'#fff');text(r.finished?fmt(r.finishT):'--',500,y,10,'#cfd6ff','right')});
@@ -1174,7 +1195,7 @@ function draw(){
  if(touchEl.dataset.mode!==tm){touchEl.dataset.mode=tm;for(const b of ptr.values())tUp(b);ptr.clear();for(const k in HOLD)keys[HOLD[k]]=false}
  if(s==='race')drawRace(G.race,true);
  else if(s==='results'){drawRace(G.race,false);menuSpace(drawResults)}
- else{renderDemo(s==='select');menuSpace(()=>{if(s==='title')drawTitle();else if(s==='select')drawSelect();else if(s==='online')dim(.3);else if(s==='wait')drawWait();else{drawTrackSel();if(G.online)text(NET.remoteCar==null?'O OUTRO JOGADOR ESTÁ ESCOLHENDO O CARRO...':'RIVAL PRONTO: '+CARS[NET.remoteCar].name,320,462,8,'#ffd23a','center')}})}
+ else{renderDemo(s==='select');menuSpace(()=>{if(s==='title')drawTitle();else if(s==='select')drawSelect();else if(s==='online')dim(.3);else if(s==='wait')drawWait();else{drawTrackSel();if(G.online)text(NET.remoteCar==null?rivalName()+' ESTÁ ESCOLHENDO O CARRO...':rivalName()+' ESTÁ PRONTO: '+CARS[NET.remoteCar].name,320,462,8,'#ffd23a','center')}})}
  lobbyEl.hidden=s!=='online';
  if(G.toast&&G.toast.d>0)menuSpace(()=>text(G.toast.t,320,456,8,'#ffd23a','center'));
 }
